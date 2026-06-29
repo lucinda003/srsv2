@@ -849,7 +849,7 @@
 
         renderNotificationHistory();
         pollNotifications();
-        window.setInterval(pollNotifications, 4000);
+        window.setInterval(pollNotifications, 10000); // Reduced frequency: 10s instead of 4s
         window.setInterval(renderNotificationHistory, 15000);
     })();
 
@@ -864,10 +864,103 @@
         });
     };
 
+    const showSkeletonLoader = function (type = 'default') {
+        const skeletonStyles = `
+            <style>
+                @keyframes shimmer { 0% { background-position: -1000px 0; } 100% { background-position: 1000px 0; } }
+                .skeleton { background: linear-gradient(90deg, #f0f0f0 25%, #e0e0e0 50%, #f0f0f0 75%); background-size: 1000px 100%; animation: shimmer 2s infinite; border-radius: 8px; }
+            </style>
+        `;
+
+        const skeletons = {
+            dashboard: skeletonStyles + `
+                <div style="padding: 2rem;">
+                    <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 1.5rem; margin-bottom: 2rem;">
+                        <div class="skeleton" style="height: 120px;"></div>
+                        <div class="skeleton" style="height: 120px;"></div>
+                        <div class="skeleton" style="height: 120px;"></div>
+                        <div class="skeleton" style="height: 120px;"></div>
+                    </div>
+                    <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 1.5rem; margin-bottom: 2rem;">
+                        <div class="skeleton" style="height: 320px;"></div>
+                        <div class="skeleton" style="height: 320px;"></div>
+                    </div>
+                    <div class="skeleton" style="height: 400px;"></div>
+                </div>
+            `,
+            table: skeletonStyles + `
+                <div style="padding: 2rem;">
+                    <div style="margin-bottom: 2rem;">
+                        <div class="skeleton" style="height: 36px; width: 300px; margin-bottom: 1rem;"></div>
+                        <div class="skeleton" style="height: 24px; width: 200px;"></div>
+                    </div>
+                    <div style="display: flex; gap: 1rem; margin-bottom: 1.5rem;">
+                        <div class="skeleton" style="height: 44px; flex: 1;"></div>
+                        <div class="skeleton" style="height: 44px; width: 120px;"></div>
+                        <div class="skeleton" style="height: 44px; width: 120px;"></div>
+                    </div>
+                    <div style="display: flex; flex-direction: column; gap: 0.75rem;">
+                        <div class="skeleton" style="height: 80px;"></div>
+                        <div class="skeleton" style="height: 80px;"></div>
+                        <div class="skeleton" style="height: 80px;"></div>
+                        <div class="skeleton" style="height: 80px;"></div>
+                        <div class="skeleton" style="height: 80px;"></div>
+                        <div class="skeleton" style="height: 80px;"></div>
+                        <div class="skeleton" style="height: 80px;"></div>
+                        <div class="skeleton" style="height: 80px;"></div>
+                    </div>
+                    <div style="margin-top: 2rem; display: flex; justify-content: center; gap: 0.5rem;">
+                        <div class="skeleton" style="height: 40px; width: 40px;"></div>
+                        <div class="skeleton" style="height: 40px; width: 40px;"></div>
+                        <div class="skeleton" style="height: 40px; width: 40px;"></div>
+                        <div class="skeleton" style="height: 40px; width: 40px;"></div>
+                    </div>
+                </div>
+            `,
+            form: skeletonStyles + `
+                <div style="padding: 2rem; max-width: 800px;">
+                    <div class="skeleton" style="height: 36px; width: 200px; margin-bottom: 2rem;"></div>
+                    <div style="display: flex; flex-direction: column; gap: 1.5rem;">
+                        <div>
+                            <div class="skeleton" style="height: 20px; width: 120px; margin-bottom: 0.5rem;"></div>
+                            <div class="skeleton" style="height: 44px;"></div>
+                        </div>
+                        <div>
+                            <div class="skeleton" style="height: 20px; width: 120px; margin-bottom: 0.5rem;"></div>
+                            <div class="skeleton" style="height: 44px;"></div>
+                        </div>
+                        <div>
+                            <div class="skeleton" style="height: 20px; width: 120px; margin-bottom: 0.5rem;"></div>
+                            <div class="skeleton" style="height: 120px;"></div>
+                        </div>
+                        <div>
+                            <div class="skeleton" style="height: 20px; width: 120px; margin-bottom: 0.5rem;"></div>
+                            <div class="skeleton" style="height: 44px;"></div>
+                        </div>
+                        <div style="display: flex; gap: 1rem; margin-top: 1rem;">
+                            <div class="skeleton" style="height: 44px; width: 120px;"></div>
+                            <div class="skeleton" style="height: 44px; width: 120px;"></div>
+                        </div>
+                    </div>
+                </div>
+            `
+        };
+
+        return skeletons[type] || skeletons.table;
+    };
+
     const loadDashboardContent = async function (targetUrl) {
         const requestedUrl = new URL(targetUrl || "{{ route('dashboard') }}", window.location.origin);
         const dashboardAjaxUrl = new URL("/api/dashboard", window.location.origin);
         dashboardAjaxUrl.search = requestedUrl.search;
+
+        const contentArea = document.querySelector('.db2-content');
+        if (!contentArea) {
+            throw new Error('Content area not found.');
+        }
+
+        // Show skeleton loader immediately
+        contentArea.innerHTML = showSkeletonLoader('dashboard');
 
         const response = await fetch(dashboardAjaxUrl.toString(), {
             headers: {
@@ -882,9 +975,8 @@
 
         const data = await response.json();
         const html = data.html || '';
-        const contentArea = document.querySelector('.db2-content');
 
-        if (!contentArea || html === '') {
+        if (html === '') {
             throw new Error('Dashboard content missing.');
         }
 
@@ -1044,6 +1136,14 @@
         const ajaxUrl = new URL(serviceRequestsAjaxPath, window.location.origin);
         ajaxUrl.search = requestedUrl.search;
 
+        const contentArea = document.querySelector('.db2-content');
+        if (!contentArea) {
+            throw new Error('Content area not found.');
+        }
+
+        // Show skeleton loader immediately
+        contentArea.innerHTML = showSkeletonLoader('table');
+
         const response = await fetch(ajaxUrl.toString(), {
             headers: {
                 'Accept': 'application/json',
@@ -1057,9 +1157,8 @@
 
         const data = await response.json();
         const html = data.html || '';
-        const contentArea = document.querySelector('.db2-content');
 
-        if (!contentArea || html === '') {
+        if (html === '') {
             throw new Error('Service requests content missing.');
         }
 
@@ -1191,6 +1290,11 @@
         chatRequestsLink.addEventListener('click', async function (event) {
             event.preventDefault();
             
+            const contentArea = document.querySelector('.db2-content');
+            if (contentArea) {
+                contentArea.innerHTML = showSkeletonLoader('table');
+            }
+            
             try {
                 const response = await fetch(this.href, {
                     headers: {
@@ -1244,6 +1348,11 @@
         profileLink.addEventListener('click', async function (event) {
             event.preventDefault();
             
+            const contentArea = document.querySelector('.db2-content');
+            if (contentArea) {
+                contentArea.innerHTML = showSkeletonLoader('form');
+            }
+            
             try {
                 const response = await fetch("{{ route('profile.ajax') }}", {
                     headers: {
@@ -1295,6 +1404,11 @@
 
         accountsLink.addEventListener('click', async function (event) {
             event.preventDefault();
+            
+            const contentArea = document.querySelector('.db2-content');
+            if (contentArea) {
+                contentArea.innerHTML = showSkeletonLoader('table');
+            }
             
             try {
                 const response = await fetch(this.href, {
@@ -1349,6 +1463,11 @@
         managementLink.addEventListener('click', async function (event) {
             event.preventDefault();
 
+            const contentArea = document.querySelector('.db2-content');
+            if (contentArea) {
+                contentArea.innerHTML = showSkeletonLoader('table');
+            }
+
             try {
                 const response = await fetch(this.href, {
                     headers: {
@@ -1385,5 +1504,141 @@
                 window.location.href = this.href;
             }
         });
+    })();
+</script>
+
+
+
+
+
+
+
+<script>
+    // AJAX Service Request Detail/Edit Page Navigation
+    (function() {
+        document.addEventListener('click', async function (event) {
+            // Match both /show and /edit links - check the actual <a> tag
+            const requestLink = event.target.closest('a');
+            
+            if (!requestLink) return;
+            
+            const href = requestLink.getAttribute('href') || '';
+            
+            // Check if href contains /service-requests/ and /show (NOT /edit)
+            // Service request EDIT pages use guest-layout without .db2-content,
+            // so we can't AJAX-load them. Only handle SHOW pages.
+            if (!href.includes('/service-requests/')) return;
+            if (!href.includes('/show')) return;
+            if (href.includes('/edit')) return; // Skip edit pages - use normal navigation
+            
+            // Verify it's a show page only
+            let linkUrl;
+            try {
+                linkUrl = new URL(href, window.location.origin);
+            } catch (error) {
+                return;
+            }
+            
+            // Match /service-requests/{id}/show (with query params allowed)
+            const detailPattern = /^\/service-requests\/\d+\/show/;
+            if (!detailPattern.test(linkUrl.pathname)) {
+                return;
+            }
+            
+            event.preventDefault();
+            event.stopPropagation();
+            event.stopImmediatePropagation();
+            
+            const contentArea = document.querySelector('.db2-content');
+            if (contentArea) {
+                // Show form skeleton for detail/edit page
+                const skeletonHtml = `
+                    <style>
+                        @keyframes shimmer { 0% { background-position: -1000px 0; } 100% { background-position: 1000px 0; } }
+                        .skeleton { background: linear-gradient(90deg, #f0f0f0 25%, #e0e0e0 50%, #f0f0f0 75%); background-size: 1000px 100%; animation: shimmer 2s infinite; border-radius: 8px; }
+                    </style>
+                    <div style="padding: 2rem; max-width: 1400px;">
+                        <div class="skeleton" style="height: 36px; width: 250px; margin-bottom: 2rem;"></div>
+                        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 2rem; margin-bottom: 1.5rem;">
+                            <div>
+                                <div class="skeleton" style="height: 18px; width: 100px; margin-bottom: 0.5rem;"></div>
+                                <div class="skeleton" style="height: 44px;"></div>
+                            </div>
+                            <div>
+                                <div class="skeleton" style="height: 18px; width: 100px; margin-bottom: 0.5rem;"></div>
+                                <div class="skeleton" style="height: 44px;"></div>
+                            </div>
+                        </div>
+                        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 2rem; margin-bottom: 1.5rem;">
+                            <div>
+                                <div class="skeleton" style="height: 18px; width: 100px; margin-bottom: 0.5rem;"></div>
+                                <div class="skeleton" style="height: 44px;"></div>
+                            </div>
+                            <div>
+                                <div class="skeleton" style="height: 18px; width: 100px; margin-bottom: 0.5rem;"></div>
+                                <div class="skeleton" style="height: 44px;"></div>
+                            </div>
+                        </div>
+                        <div style="margin-bottom: 1.5rem;">
+                            <div class="skeleton" style="height: 18px; width: 120px; margin-bottom: 0.5rem;"></div>
+                            <div class="skeleton" style="height: 120px;"></div>
+                        </div>
+                        <div style="margin-bottom: 1.5rem;">
+                            <div class="skeleton" style="height: 18px; width: 100px; margin-bottom: 0.5rem;"></div>
+                            <div class="skeleton" style="height: 150px;"></div>
+                        </div>
+                        <div style="display: flex; gap: 1rem; flex-wrap: wrap;">
+                            <div class="skeleton" style="height: 44px; width: 130px;"></div>
+                            <div class="skeleton" style="height: 44px; width: 130px;"></div>
+                            <div class="skeleton" style="height: 44px; width: 110px;"></div>
+                        </div>
+                    </div>
+                `;
+                contentArea.innerHTML = skeletonHtml;
+            }
+            
+            try {
+                const response = await fetch(href, {
+                    headers: {
+                        'Accept': 'text/html',
+                        'X-Requested-With': 'XMLHttpRequest',
+                    },
+                });
+                
+                if (!response.ok) {
+                    window.location.href = href;
+                    return;
+                }
+                
+                const html = await response.text();
+                const parsed = new DOMParser().parseFromString(html, 'text/html');
+                const nextContent = parsed.querySelector('.db2-content');
+                
+                if (contentArea && nextContent) {
+                    contentArea.innerHTML = nextContent.innerHTML;
+                    
+                    // Run injected scripts
+                    contentArea.querySelectorAll('script').forEach(function (script) {
+                        const nextScript = document.createElement('script');
+                        Array.from(script.attributes).forEach(function (attribute) {
+                            nextScript.setAttribute(attribute.name, attribute.value);
+                        });
+                        nextScript.textContent = script.textContent;
+                        script.replaceWith(nextScript);
+                    });
+                    
+                    window.history.pushState({ serviceRequestEdit: true }, 'Service Request', href);
+                    
+                    const titleElement = parsed.querySelector('title');
+                    if (titleElement) {
+                        document.title = titleElement.textContent;
+                    }
+                    
+                    contentArea.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                }
+            } catch (error) {
+                window.location.href = href;
+            }
+        }, true); // Use capture phase to catch early
     })();
 </script>

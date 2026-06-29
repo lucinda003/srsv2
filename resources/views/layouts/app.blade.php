@@ -152,8 +152,8 @@
                         </svg>
                     </div>
                     <div class="min-w-0 flex-1">
-                        <h2 class="text-lg font-bold leading-6 text-slate-950">Log out of SRS?</h2>
-                        <p class="mt-2 text-sm leading-6 text-slate-600">You will be signed out in this tab and your other open SRS tabs will be redirected to the login page.</p>
+                        <h2 class="text-lg font-bold leading-6 text-slate-950">Log out?</h2>
+                        <p class="mt-2 text-sm leading-6 text-slate-600">You will need to sign in again to continue.</p>
                     </div>
                 </div>
                 <div class="flex flex-col-reverse gap-3 border-t border-slate-100 bg-slate-50/70 px-6 py-4 sm:flex-row sm:justify-end">
@@ -199,7 +199,7 @@
                             return;
                         }
 
-                        if (window.confirm('Log out of SRS?')) {
+                        if (window.confirm('Log out?')) {
                             form.dataset.srsLogoutConfirmed = '1';
                             form.submit();
                         }

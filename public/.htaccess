@@ -11,6 +11,17 @@
     php_value memory_limit 256M
     php_value max_execution_time 300
 
+    # Security: Disable exposing PHP version
+    php_flag expose_php off
+
+    # Security: Remove X-Powered-By header
+    Header unset X-Powered-By
+
+    # Security: Add X-Content-Type-Options header to all responses
+    <IfModule mod_headers.c>
+        Header always set X-Content-Type-Options "nosniff"
+    </IfModule>
+
     # Handle Authorization Header
     RewriteCond %{HTTP:Authorization} .
     RewriteRule .* - [E=HTTP_AUTHORIZATION:%{HTTP:Authorization}]

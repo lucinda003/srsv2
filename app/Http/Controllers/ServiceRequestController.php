@@ -61,23 +61,34 @@ class ServiceRequestController extends Controller
 
         // Show all requests - no department filtering
         $serviceRequestsQuery = ServiceRequest::query()
-            ->with(['assignedByUser', 'assignedUser'])
+            ->with(['assignedByUser', 'assignedUser', 'approvedByUser'])
             ->latest();
 
         if ($receivedFilter === 'me' && $authUser) {
             $serviceRequestsQuery
                 ->where('received_by_user_id', $authUser->id)
-                ->whereIn('status', ['pending', 'checking']);
+                ->whereIn('status', ['pending', 'checking', 'ongoing']);
         } elseif ($assignedFilter === 'me' && $authUser) {
-            $serviceRequestsQuery
-                ->where('assigned_to_user_id', $authUser->id)
-                ->whereNotNull('assigned_by_user_id')
-                ->where(function (Builder $builder): void {
-                    $builder
-                        ->whereNull('received_by_user_id')
-                        ->orWhereColumn('assigned_to_user_id', '!=', 'received_by_user_id');
-                })
-                ->whereIn('status', ['pending', 'checking']);
+            if ($isSuperAdmin) {
+                $serviceRequestsQuery
+                    ->whereNotNull('assigned_by_user_id')
+                    ->where(function (Builder $builder): void {
+                        $builder
+                            ->whereNull('received_by_user_id')
+                            ->orWhereColumn('assigned_to_user_id', '!=', 'received_by_user_id');
+                    })
+                    ->whereIn('status', ['pending', 'checking', 'ongoing']);
+            } else {
+                $serviceRequestsQuery
+                    ->where('assigned_to_user_id', $authUser->id)
+                    ->whereNotNull('assigned_by_user_id')
+                    ->where(function (Builder $builder): void {
+                        $builder
+                            ->whereNull('received_by_user_id')
+                            ->orWhereColumn('assigned_to_user_id', '!=', 'received_by_user_id');
+                    })
+                    ->whereIn('status', ['pending', 'checking', 'ongoing']);
+            }
         } elseif ($statusFilter === 'archived') {
             $serviceRequestsQuery->whereIn('status', ['approved']);
             if (!$isSuperAdmin) {
@@ -141,10 +152,26 @@ class ServiceRequestController extends Controller
         if ($isSuperAdmin) {
             $receiverStatsQuery = User::query()
                 ->select(['id', 'name', 'role', 'department'])
-                ->whereHas('receivedRequests')
+                ->where(function ($query) {
+                    $query->whereHas('receivedRequests')
+                          ->orWhereHas('assignedRequests');
+                })
+                ->with([
+                    'receivedRequests' => function ($query): void {
+                        $query->whereIn('status', ['pending', 'checking', 'ongoing'])
+                              ->select(['id', 'reference_code', 'status', 'received_by_user_id', 'application_system_name', 'received_at', 'assigned_to_user_id', 'assigned_by_user_id', 'ongoing_at', 'checking_at'])
+                              ->with(['assignedByUser:id,name', 'assignedUser:id,name']);
+                    },
+                ])
                 ->withCount([
                     'receivedRequests as received_open_count' => function (Builder $query): void {
-                        $query->whereIn('status', ['pending', 'checking']);
+                        $query->whereIn('status', ['pending', 'checking', 'ongoing'])
+                              ->whereColumn('received_by_user_id', 'users.id');
+                    },
+                    'assignedRequests as assigned_open_count' => function (Builder $query): void {
+                        $query->whereIn('status', ['pending', 'checking', 'ongoing'])
+                              ->whereColumn('assigned_to_user_id', 'users.id')
+                              ->whereColumn('assigned_to_user_id', '!=', 'received_by_user_id');
                     },
                 ])
                 ->withMax([
@@ -155,8 +182,17 @@ class ServiceRequestController extends Controller
                         $query->where('status', 'approved');
                     }
                 ], 'approved_at')
+                ->withMin([
+                    'assignedRequests as first_assigned_at' => function (Builder $query): void {
+                        $query->whereIn('status', ['pending', 'checking', 'ongoing'])
+                              ->whereColumn('assigned_to_user_id', '!=', 'received_by_user_id');
+                    }
+                ], 'updated_at')
                 ->withMax([
-                    'assignedRequests as last_assigned_at'
+                    'assignedRequests as last_assigned_at' => function (Builder $query): void {
+                        $query->whereIn('status', ['pending', 'checking', 'ongoing'])
+                              ->whereColumn('assigned_to_user_id', '!=', 'received_by_user_id');
+                    }
                 ], 'updated_at')
                 ->orderByDesc('received_open_count')
                 ->orderBy('name');
@@ -1114,28 +1150,30 @@ class ServiceRequestController extends Controller
     public function assign(Request $request, ServiceRequest $serviceRequest): RedirectResponse|JsonResponse
     {
         // Only admin, supervisor, technical support can assign
-        $userRole = Auth::user()->role ?? '';
-        $userId = (int) Auth::id();
+        $user = Auth::user();
+        abort_if(!$user, 401);
+        
+        $userRole = $user->role ?? '';
+        $userId = (int) $user->id;
         $assignedToUserId = (int) ($serviceRequest->assigned_to_user_id ?? 0);
         $isCurrentHandler = $assignedToUserId === $userId
             || ($assignedToUserId === 0 && (int) ($serviceRequest->received_by_user_id ?? 0) === $userId);
 
-        abort_unless(in_array($userRole, ['admin', 'supervisor', 'technical support']), 403);
+        abort_unless(in_array($userRole, ['admin', 'supervisor', 'technical support'], true), 403);
         abort_unless($this->canAccess($serviceRequest), 403);
         abort_unless($isCurrentHandler, 403);
-        abort_unless(in_array((string) $serviceRequest->status, ['pending', 'checking'], true), 422);
+        abort_unless(in_array((string) $serviceRequest->status, ['pending', 'checking', 'ongoing'], true), 422);
 
         $validated = $request->validate([
             'assigned_to_user_id' => ['required', 'exists:users,id'],
         ]);
 
         $assignee = User::query()->find((int) $validated['assigned_to_user_id']);
-        $now = now();
         $updates = [
             'assigned_to_user_id' => $validated['assigned_to_user_id'],
             'assigned_by_user_id' => $userId,
-            'received_by_user_id' => $validated['assigned_to_user_id'], // Update to new assignee
-            'received_at' => $now, // Update to current timestamp
+            // DO NOT update received_by_user_id - keep the original receiver
+            // DO NOT update received_at - keep the original receive timestamp
         ];
 
         if ($this->isSupervisorUser($assignee) && blank($serviceRequest->noted_by_name)) {
@@ -1248,7 +1286,7 @@ class ServiceRequestController extends Controller
             ->with('assignedByUser')
             ->where('assigned_to_user_id', Auth::id())
             ->whereNotNull('assigned_by_user_id')
-            ->whereIn('status', ['pending', 'checking'])
+            ->whereIn('status', ['pending', 'checking', 'ongoing'])
             ->orderByDesc('updated_at')
             ->limit(25)
             ->get(['id', 'reference_code', 'status', 'assigned_by_user_id', 'assigned_to_user_id', 'updated_at'])
@@ -1638,10 +1676,18 @@ class ServiceRequestController extends Controller
 
         $authRole = strtolower(trim((string) Auth::user()?->role));
         $isSuperAdmin = $authRole === 'super admin';
+        $userId = (int) Auth::id();
+        $assignedToUserId = (int) ($serviceRequest->assigned_to_user_id ?? 0);
+        $isAssignedToCurrentUser = $assignedToUserId > 0 && $assignedToUserId === $userId;
 
+        // Allow access if:
+        // 1. Super admin, OR
+        // 2. Request has been received by someone, OR
+        // 3. Request is assigned to current user (even if not yet received)
         if (
             blank($serviceRequest->received_by_user_id)
             && !$isSuperAdmin
+            && !$isAssignedToCurrentUser
         ) {
             return redirect()
                 ->route('service-requests.index')

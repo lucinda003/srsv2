@@ -1171,6 +1171,10 @@
                 const results = document.getElementById(config.resultsId);
                 let options = Array.isArray(config.options) ? config.options : [];
                 const maxSelections = Number(config.maxSelections || 0);
+                const allowCustom = config.allowCustom !== false;
+                const exclusiveOptions = Array.isArray(config.exclusiveOptions) 
+                    ? config.exclusiveOptions.map(function(val) { return String(val).trim().toLowerCase(); }) 
+                    : [];
 
                 if (!hiddenInput || !searchInput || !chipsContainer || !results) return null;
 
@@ -1245,13 +1249,24 @@
                 const addSelection = function (option) {
                     const normalized = optionValue(option);
                     if (normalized === '') return;
+                    
+                    const key = selectedKey(normalized);
+                    const isExclusive = exclusiveOptions.indexOf(key) !== -1;
 
                     if (maxSelections > 0 && selected.length >= maxSelections) {
                         selected = [];
                     }
+                    
+                    if (isExclusive) {
+                        selected = [];
+                    } else {
+                        selected = selected.filter(function (item) {
+                            return exclusiveOptions.indexOf(selectedKey(item)) === -1;
+                        });
+                    }
 
                     const exists = selected.some(function (item) {
-                        return selectedKey(item) === selectedKey(normalized);
+                        return selectedKey(item) === key;
                     });
 
                     if (!exists) {
@@ -1434,7 +1449,7 @@
                     });
                     const alreadySelected = selectedKeys.indexOf(selectedKey(query)) !== -1;
 
-                    if (query !== '' && matches.length === 0 && !exactMatch && !alreadySelected) {
+                    if (allowCustom && query !== '' && matches.length === 0 && !exactMatch && !alreadySelected) {
                         rows.unshift('<button type="button" class="srf-system-picker-option" data-chip-picker-value="' + escapeHtml(query) + '">Add "' + escapeHtml(query) + '"</button>');
                     }
 
@@ -1485,7 +1500,9 @@
                         return;
                     }
 
-                    addSelection(firstOption ? firstOption.getAttribute('data-chip-picker-value') : searchInput.value);
+                    if (allowCustom) {
+                        addSelection(firstOption ? firstOption.getAttribute('data-chip-picker-value') : searchInput.value);
+                    }
                 });
 
                 results.addEventListener('mousedown', function (event) {
@@ -1518,7 +1535,7 @@
 
                 if (createForm) {
                     createForm.addEventListener('submit', function (event) {
-                        if (selected.length === 0 && normalize(searchInput.value) !== '') {
+                        if (allowCustom && selected.length === 0 && normalize(searchInput.value) !== '') {
                             addSelection(searchInput.value);
                         }
 
@@ -1550,8 +1567,10 @@
                 resultsId: 'application_system_name_results',
                 rootSelector: '[data-application-system-picker]',
                 options: applicationSystemOptions,
-                placeholder: 'Search or Enter Application System Name',
-                requiredMessage: 'Please select or type at least one application system.',
+                placeholder: 'Search Application System',
+                requiredMessage: 'Please select at least one application system.',
+                allowCustom: false,
+                exclusiveOptions: ['Others'],
             });
 
             const officePicker = initChipSearchPicker({

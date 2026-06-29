@@ -25,10 +25,12 @@
             && ! $isReceivedView
             && ! $isReceiversView;
         $emptyColspan = 6
-            + ($isSuperAdmin ? 1 : 0)
-            + ($isAssignedView ? 1 : 0)
-            + ($isReceivedView ? 1 : 0)
-            + ($showAssignSummary ? 2 : 0);
+        + ($isSuperAdmin && !$isAssignedView ? 1 : 0)
+        + ($isAssignedView ? 1 : 0)
+        + ($isAssignedView && $isSuperAdmin ? 1 : 0)
+        + ($isReceivedView ? 1 : 0)
+        + ($isArchiveView ? 1 : 0)
+        + ($showAssignSummary ? 2 : 0);
 
         $activeParams = [];
         if ($searchQuery !== '') {
@@ -199,8 +201,10 @@
                                         <th class="px-4 py-3 text-center">Name</th>
                                         <th class="px-4 py-3 text-center">Role</th>
                                         <th class="px-4 py-3 text-center">Department</th>
+                                        <th class="px-4 py-3 text-center">Active Requests</th>
                                         <th class="px-4 py-3 text-center">Received Date</th>
-                                        <th class="px-4 py-3 text-center">Date Assigned</th>
+                                        <th class="px-4 py-3 text-center">First Assign</th>
+                                        <th class="px-4 py-3 text-center">Last Assigned</th>
                                         <th class="px-4 py-3 text-center">Action Taken Date</th>
                                     </tr>
                                 </thead>
@@ -210,30 +214,67 @@
                                             $lastReceived = $receiver->last_received_at
                                                 ? \Illuminate\Support\Carbon::parse($receiver->last_received_at)
                                                 : null;
+                                            $firstAssigned = $receiver->first_assigned_at
+                                                ? \Illuminate\Support\Carbon::parse($receiver->first_assigned_at)
+                                                : null;
                                             $lastAssigned = $receiver->last_assigned_at
                                                 ? \Illuminate\Support\Carbon::parse($receiver->last_assigned_at)
                                                 : null;
                                             $lastActionTaken = $receiver->last_action_taken_at
                                                 ? \Illuminate\Support\Carbon::parse($receiver->last_action_taken_at)
                                                 : null;
+                                            $activeRequests = $receiver->receivedRequests;
+                                            $rowCount = max($activeRequests->count(), 1);
                                         @endphp
-                                        <tr class="border-t border-slate-200 hover:bg-slate-50">
-                                            <td class="px-4 py-3 text-center font-semibold text-slate-900">{{ $receiver->name }}</td>
-                                            <td class="px-4 py-3 text-center text-slate-700 uppercase">{{ $receiver->role ?? 'No Role' }}</td>
-                                            <td class="px-4 py-3 text-center text-slate-700 uppercase">{{ $receiver->department ?? 'N/A' }}</td>
-                                            <td class="px-4 py-3 text-center text-slate-700">
-                                                {{ $lastReceived ? $lastReceived->format('M d, g:i A') : 'N/A' }}
-                                            </td>
-                                            <td class="px-4 py-3 text-center text-slate-700">
-                                                {{ $lastAssigned ? $lastAssigned->format('M d, g:i A') : 'N/A' }}
-                                            </td>
-                                            <td class="px-4 py-3 text-center text-slate-700">
-                                                {{ $lastActionTaken ? $lastActionTaken->format('M d, g:i A') : 'N/A' }}
-                                            </td>
-                                        </tr>
+                                        @if ($activeRequests->isNotEmpty())
+                                            @foreach ($activeRequests as $loopIndex => $activeRequest)
+                                                @php
+                                                    $badgeClass = match($activeRequest->status) {
+                                                        'checking' => 'border-sky-300 bg-sky-100 text-sky-800',
+                                                        'ongoing'  => 'border-violet-300 bg-violet-100 text-violet-800',
+                                                        default    => 'border-amber-300 bg-amber-100 text-amber-800',
+                                                    };
+                                                @endphp
+                                                <tr class="border-t border-slate-200 hover:bg-slate-50">
+                                                    <td class="px-4 py-3 text-center font-semibold text-slate-900">{{ $receiver->name }}</td>
+                                                    <td class="px-4 py-3 text-center text-slate-700 uppercase">{{ $receiver->role ?? 'No Role' }}</td>
+                                                    <td class="px-4 py-3 text-center text-slate-700 uppercase">{{ $receiver->department ?? 'N/A' }}</td>
+                                                    <td class="px-4 py-3 text-center">
+                                                        <span class="inline-flex rounded-full border px-2 py-0.5 text-xs font-semibold {{ $badgeClass }}" title="{{ $activeRequest->application_system_name }}">
+                                                            {{ $activeRequest->reference_code }}
+                                                        </span>
+                                                    </td>
+                                                     <td class="px-4 py-3 text-center text-slate-700">
+                                                        {{ $activeRequest->received_at ? $activeRequest->received_at->format('M d, g:i A') : 'N/A' }}
+                                                    </td>
+                                                    <td class="px-4 py-3 text-center text-slate-700 font-medium">
+                                                        {{ $activeRequest->assignedByUser ? $activeRequest->assignedByUser->name : 'N/A' }}
+                                                    </td>
+                                                    <td class="px-4 py-3 text-center text-slate-700 font-medium">
+                                                        {{ $activeRequest->assignedUser ? $activeRequest->assignedUser->name : 'N/A' }}
+                                                    </td>
+                                                    <td class="px-4 py-3 text-center text-slate-700">
+                                                        @php
+                                                            $actionDate = $activeRequest->ongoing_at ?? $activeRequest->checking_at;
+                                                        @endphp
+                                                        {{ $actionDate ? $actionDate->format('M d, g:i A') : 'N/A' }}
+                                                    </td>
+                                                </tr>
+                                            @endforeach
+                                        @else
+                                            <tr class="border-t border-slate-200 hover:bg-slate-50">
+                                                <td class="px-4 py-3 text-center font-semibold text-slate-900">{{ $receiver->name }}</td>
+                                                <td class="px-4 py-3 text-center text-slate-700 uppercase">{{ $receiver->role ?? 'No Role' }}</td>
+                                                <td class="px-4 py-3 text-center text-slate-700 uppercase">{{ $receiver->department ?? 'N/A' }}</td>
+                                                <td class="px-4 py-3 text-center text-slate-400 text-xs">None</td>
+                                                <td class="px-4 py-3 text-center text-slate-700">{{ $lastReceived ? $lastReceived->format('M d, g:i A') : 'N/A' }}</td>
+                                                <td class="px-4 py-3 text-center text-slate-700">{{ $lastAssigned ? $lastAssigned->format('M d, g:i A') : 'N/A' }}</td>
+                                                <td class="px-4 py-3 text-center text-slate-700">{{ $lastActionTaken ? $lastActionTaken->format('M d, g:i A') : 'N/A' }}</td>
+                                            </tr>
+                                        @endif
                                     @empty
                                         <tr>
-                                            <td colspan="6" class="px-4 py-8 text-center text-slate-500">
+                                            <td colspan="7" class="px-4 py-8 text-center text-slate-500">
                                                 No active receivers yet.
                                             </td>
                                         </tr>
@@ -248,7 +289,7 @@
                             <table class="min-w-full w-full text-sm">
                                 <thead class="bg-slate-100 text-xs uppercase tracking-[0.1em] text-slate-600">
                                     <tr>
-                                        @if ($isSuperAdmin)
+                                        @if ($isSuperAdmin && !$isAssignedView)
                                             <th class="px-4 py-3 text-center">Action Taken By</th>
                                         @endif
                                         <th class="px-4 py-3 text-center">Reference</th>
@@ -263,6 +304,9 @@
                                             <th class="px-4 py-3 text-center">Assigned To</th>
                                         @endif
                                         @if ($isAssignedView)
+                                            @if ($isSuperAdmin)
+                                                <th class="px-4 py-3 text-center">Assigned To</th>
+                                            @endif
                                             <th class="px-4 py-3 text-center">Assigned By</th>
                                         @endif
                                         <th class="px-4 py-3 text-center">Request Date</th>
@@ -272,10 +316,10 @@
                                 <tbody>
                                     @forelse ($serviceRequests as $serviceRequest)
                                         <tr class="border-t border-slate-200 hover:bg-slate-50">
-                                            @if ($isSuperAdmin)
+                                            @if ($isSuperAdmin && !$isAssignedView)
                                                 <td class="px-4 py-3 text-center text-slate-700 break-all">
-                                                    @if ($serviceRequest->approved_by_name && $serviceRequest->approved_date)
-                                                        {{ $serviceRequest->approved_by_name }} - {{ \Carbon\Carbon::parse($serviceRequest->approved_date)->format('M d, Y') }}
+                                                    @if ($serviceRequest->approvedByUser)
+                                                        {{ $serviceRequest->approvedByUser->name }} - {{ $serviceRequest->approved_at ? $serviceRequest->approved_at->format('M d, Y') : 'N/A' }}
                                                     @else
                                                         <span class="text-slate-400">—</span>
                                                     @endif
@@ -327,6 +371,16 @@
                                                 </td>
                                             @endif
                                             @if ($isAssignedView)
+                                                @if ($isSuperAdmin)
+                                                    <td class="px-4 py-3 text-center text-slate-700">
+                                                        @if ($serviceRequest->assignedUser)
+                                                            <div class="font-semibold text-slate-900">{{ $serviceRequest->assignedUser->name }}</div>
+                                                            <div class="text-xs uppercase tracking-wide text-slate-500">{{ $serviceRequest->assignedUser->role ?? 'No Role' }}</div>
+                                                        @else
+                                                            <span class="text-slate-400">N/A</span>
+                                                        @endif
+                                                    </td>
+                                                @endif
                                                 <td class="px-4 py-3 text-center text-slate-700">
                                                     @if ($serviceRequest->assignedByUser)
                                                         <div class="font-semibold text-slate-900">{{ $serviceRequest->assignedByUser->name }}</div>

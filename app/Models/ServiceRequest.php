@@ -105,4 +105,9 @@ class ServiceRequest extends Model
     {
         return $this->belongsTo(User::class, 'received_by_user_id');
     }
+
+    public function approvedByUser(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'approved_by_user_id');
+    }
 }

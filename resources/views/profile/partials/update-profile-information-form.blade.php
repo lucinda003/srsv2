@@ -142,25 +142,9 @@
                                 Clear
                             </button>
                         @else
-                            <button type="submit" form="profile-signature-send-code-form" class="rounded-xl border border-slate-300 px-4 py-2 text-sm font-semibold text-slate-700 transition hover:border-slate-400 hover:bg-slate-50">
-                                Send Code
+                            <button type="button" id="profile-unlock-modal-open" class="w-full rounded-xl bg-slate-900 px-4 py-2 text-sm font-semibold text-white transition hover:bg-slate-700">
+                                Unlock
                             </button>
-                            <div class="flex w-full gap-2">
-                                <input
-                                    type="text"
-                                    name="profile_signature_code"
-                                    form="profile-signature-verify-code-form"
-                                    inputmode="numeric"
-                                    pattern="[0-9]{6}"
-                                    maxlength="6"
-                                    autocomplete="one-time-code"
-                                    placeholder="6-digit code"
-                                    class="min-w-0 flex-1 rounded-xl border border-slate-300 px-3 py-2 text-sm font-semibold text-slate-800 outline-none focus:border-slate-500"
-                                >
-                                <button type="submit" form="profile-signature-verify-code-form" class="rounded-xl bg-slate-900 px-4 py-2 text-sm font-semibold text-white transition hover:bg-slate-700">
-                                    Unlock
-                                </button>
-                            </div>
                         @endif
                     </div>
                 </div>
@@ -276,6 +260,182 @@
 <form id="profile-signature-verify-code-form" method="POST" action="{{ route('profile.signature.verify') }}" class="hidden">
     @csrf
 </form>
+
+<style>
+    #profile-unlock-dialog {
+        width: calc(100% - 2rem);
+        max-width: 380px;
+        border-radius: 1rem;
+        border: 1px solid #e2e8f0;
+        background: #fff;
+        padding: 0;
+        box-shadow: 0 25px 50px -12px rgba(0,0,0,.25);
+    }
+    #profile-unlock-dialog::backdrop {
+        background: rgba(15, 23, 42, 0.45);
+        backdrop-filter: blur(4px);
+        -webkit-backdrop-filter: blur(4px);
+    }
+    .profile-unlock-body {
+        padding: 2.5rem 2rem 2rem;
+        text-align: center;
+    }
+    .profile-unlock-title {
+        font-size: 17px;
+        font-weight: 700;
+        color: #000000;
+    }
+    .profile-unlock-digits {
+        display: flex;
+        justify-content: center;
+        gap: 10px;
+        margin-top: 1.75rem;
+    }
+    .profile-unlock-digit {
+        width: 46px;
+        height: 54px;
+        border: 2px solid #e2e8f0;
+        border-radius: 10px;
+        background: #f8fafc;
+        text-align: center;
+        font-size: 22px;
+        font-weight: 700;
+        color: #1e293b;
+        outline: none;
+        transition: border-color 0.15s, background 0.15s;
+        flex-shrink: 0;
+    }
+    .profile-unlock-digit:focus {
+        border-color: #3b82f6;
+        background: #fff;
+    }
+    .profile-unlock-verify {
+        margin-top: 1.75rem;
+        width: 100%;
+        padding: 14px 0;
+        border: none;
+        border-radius: 12px;
+        background: #000000;
+        color: #fff;
+        font-size: 14px;
+        font-weight: 700;
+        cursor: pointer;
+        transition: background 0.15s;
+        box-shadow: 0 1px 2px rgba(0,0,0,.05);
+    }
+    .profile-unlock-verify:hover {
+        background: #333333;
+    }
+    .profile-unlock-errors {
+        margin-top: 0.75rem;
+        text-align: left;
+    }
+</style>
+<dialog id="profile-unlock-dialog">
+    <div class="profile-unlock-body">
+        <h2 class="profile-unlock-title">Enter 6-digit authentication code</h2>
+        <div class="profile-unlock-digits" id="profile-unlock-digits">
+            <input type="text" inputmode="numeric" maxlength="1" autocomplete="off" class="profile-unlock-digit" data-digit-index="0">
+            <input type="text" inputmode="numeric" maxlength="1" autocomplete="off" class="profile-unlock-digit" data-digit-index="1">
+            <input type="text" inputmode="numeric" maxlength="1" autocomplete="off" class="profile-unlock-digit" data-digit-index="2">
+            <input type="text" inputmode="numeric" maxlength="1" autocomplete="off" class="profile-unlock-digit" data-digit-index="3">
+            <input type="text" inputmode="numeric" maxlength="1" autocomplete="off" class="profile-unlock-digit" data-digit-index="4">
+            <input type="text" inputmode="numeric" maxlength="1" autocomplete="off" class="profile-unlock-digit" data-digit-index="5">
+        </div>
+        <div class="profile-unlock-errors">
+            <x-input-error :messages="$errors->get('profile_signature_code')" />
+        </div>
+        <input type="hidden" name="profile_signature_code" form="profile-signature-verify-code-form" id="profile-unlock-code-hidden">
+        <button type="submit" form="profile-signature-send-code-form" id="profile-unlock-send-btn" class="profile-unlock-verify">
+            Send Code
+        </button>
+    </div>
+</dialog>
+
+<script>
+(function () {
+    var dialog = document.getElementById('profile-unlock-dialog');
+    var openBtn = document.getElementById('profile-unlock-modal-open');
+    var hiddenInput = document.getElementById('profile-unlock-code-hidden');
+    var digitContainer = document.getElementById('profile-unlock-digits');
+
+    if (!dialog || !openBtn || !hiddenInput || !digitContainer) return;
+    if (dialog.dataset.unlockDialogInit === '1') return;
+    dialog.dataset.unlockDialogInit = '1';
+
+    var digitInputs = digitContainer.querySelectorAll('input');
+
+    function openDialog() {
+        digitInputs.forEach(function (i) { i.value = ''; });
+        dialog.showModal();
+        digitInputs[0].focus();
+    }
+
+    openBtn.addEventListener('click', openDialog);
+
+    digitInputs.forEach(function (input, index) {
+        input.addEventListener('input', function () {
+            var val = input.value.replace(/\D/g, '');
+            input.value = val.slice(0, 1);
+            if (input.value.length === 1 && index < digitInputs.length - 1) {
+                digitInputs[index + 1].focus();
+            } else if (input.value.length === 1 && index === digitInputs.length - 1) {
+                var code = '';
+                digitInputs.forEach(function (i) { code += i.value; });
+                if (code.length === 6) {
+                    hiddenInput.value = code;
+                    document.getElementById('profile-signature-verify-code-form').requestSubmit();
+                }
+            }
+        });
+
+        input.addEventListener('keydown', function (e) {
+            if (e.key === 'Backspace' && input.value === '' && index > 0) {
+                digitInputs[index - 1].focus();
+                digitInputs[index - 1].value = '';
+            }
+            if (e.key === 'Enter') {
+                e.preventDefault();
+                var code = '';
+                digitInputs.forEach(function (i) { code += i.value; });
+                if (code.length === 6) {
+                    hiddenInput.value = code;
+                    document.getElementById('profile-signature-verify-code-form').requestSubmit();
+                }
+            }
+        });
+
+        input.addEventListener('paste', function (e) {
+            e.preventDefault();
+            var text = (e.clipboardData || window.clipboardData).getData('text').replace(/\D/g, '').slice(0, 6);
+            for (var i = 0; i < digitInputs.length; i++) {
+                digitInputs[i].value = i < text.length ? text[i] : '';
+            }
+            var focusIdx = Math.min(text.length, digitInputs.length - 1);
+            digitInputs[focusIdx].focus();
+            
+            if (text.length === 6) {
+                hiddenInput.value = text;
+                document.getElementById('profile-signature-verify-code-form').requestSubmit();
+            }
+        });
+
+        input.addEventListener('focus', function () {
+            input.select();
+        });
+    });
+
+
+
+    dialog.addEventListener('click', function (e) {
+        if (e.target === dialog) dialog.close();
+    });
+
+    @if ($errors->has('profile_signature_code') || session('status') === 'Signature unlock code sent to your email.')
+        openDialog();
+    @endif
+})();
+</script>
 
 <div id="profile-signature-modal" class="fixed inset-0 z-[120] hidden items-center justify-center bg-slate-950/70 p-3" aria-hidden="true">
     <div class="flex max-h-[92vh] w-full max-w-3xl flex-col gap-3 rounded-xl border border-slate-300 bg-white p-2 shadow-2xl">

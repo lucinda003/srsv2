@@ -38,6 +38,13 @@ class DashboardController extends Controller
             $range = 'all';
         }
 
+        // Get year parameter for trends (default to current year)
+        $trendsYear = (int) $request->query('trends_year', now()->year);
+        // Validate year (between 2020 and current year + 1)
+        if ($trendsYear < 2020 || $trendsYear > now()->year + 1) {
+            $trendsYear = now()->year;
+        }
+
         $baseQuery = $this->scopeForDashboard(ServiceRequest::query());
         if ($range === 'today') {
             $baseQuery->whereDate('created_at', today());
@@ -85,10 +92,16 @@ class DashboardController extends Controller
             ])
             ->count();
         $uniqueOffices = Office::where('is_active', true)->count();
-        $pendingRequests = ServiceRequest::query()->where('status', 'pending')->whereNull('received_by_user_id')->count();
-        $checkingRequests = ServiceRequest::query()->where('status', 'checking')->where('received_by_user_id', $userId)->count();
-        $ongoingRequests = ServiceRequest::query()->where('status', 'ongoing')->where('received_by_user_id', $userId)->count();
-        $approvedRequests = ServiceRequest::query()->where('status', 'approved')->where('received_by_user_id', $userId)->count();
+        $pendingRequests = (clone $baseQuery)->where('status', 'pending')->whereNull('received_by_user_id')->count();
+        $checkingRequests = $isSuperAdmin
+            ? (clone $baseQuery)->where('status', 'checking')->count()
+            : (clone $baseQuery)->where('status', 'checking')->where('received_by_user_id', $userId)->count();
+        $ongoingRequests = $isSuperAdmin
+            ? (clone $baseQuery)->where('status', 'ongoing')->count()
+            : (clone $baseQuery)->where('status', 'ongoing')->where('received_by_user_id', $userId)->count();
+        $approvedRequests = $isSuperAdmin
+            ? (clone $baseQuery)->where('status', 'approved')->count()
+            : (clone $baseQuery)->where('status', 'approved')->where('received_by_user_id', $userId)->count();
         $unresolvedRequests = $pendingRequests + $checkingRequests;
         if ($isSuperAdmin) {
             $receivedRequests = (clone $baseQuery)->whereNotNull('received_by_user_id')->count();
@@ -123,13 +136,20 @@ class DashboardController extends Controller
         if ($isSuperAdmin) {
             $receiverStatsQuery = User::query()
                 ->select(['id', 'name', 'role', 'department'])
-                ->whereHas('receivedRequests')
+                ->where(function ($query) {
+                    // Users who have received requests OR have been assigned requests
+                    $query->whereHas('receivedRequests')
+                          ->orWhereHas('assignedRequests');
+                })
                 ->withCount([
                     'receivedRequests as received_open_count' => function (Builder $query): void {
-                        $query->whereIn('status', ['pending', 'checking']);
+                        $query->whereIn('status', ['pending', 'checking', 'ongoing'])
+                              ->whereColumn('received_by_user_id', 'users.id');
                     },
                     'assignedRequests as assigned_open_count' => function (Builder $query): void {
-                        $query->whereIn('status', ['pending', 'checking']);
+                        $query->whereIn('status', ['pending', 'checking', 'ongoing'])
+                              ->whereColumn('assigned_to_user_id', 'users.id')
+                              ->whereColumn('assigned_to_user_id', '!=', 'received_by_user_id');
                     },
                 ])
                 ->withMax([
@@ -137,18 +157,27 @@ class DashboardController extends Controller
                 ], 'received_at')
                 ->withMin([
                     'assignedRequests as first_assigned_at' => function (Builder $query): void {
-                        $query->whereIn('status', ['pending', 'checking']);
+                        $query->whereIn('status', ['pending', 'checking', 'ongoing'])
+                              ->whereColumn('assigned_to_user_id', '!=', 'received_by_user_id');
                     },
                 ], 'updated_at')
                 ->withMax([
                     'assignedRequests as last_assigned_at' => function (Builder $query): void {
-                        $query->whereIn('status', ['pending', 'checking']);
+                        $query->whereIn('status', ['pending', 'checking', 'ongoing'])
+                              ->whereColumn('assigned_to_user_id', '!=', 'received_by_user_id');
                     },
                 ], 'updated_at')
+                ->with([
+                    'receivedRequests' => function ($query): void {
+                        $query->whereIn('status', ['pending', 'checking', 'ongoing'])
+                              ->select(['id', 'reference_code', 'status', 'received_by_user_id', 'application_system_name']);
+                    },
+                ])
                 ->orderByDesc('received_open_count')
                 ->orderBy('name');
 
             $receiverStats = $receiverStatsQuery->get();
+
             $receiverSummary = [
                 'total' => $receiverStats->count(),
                 'received_open' => (int) $receiverStats->sum('received_open_count'),
@@ -186,8 +215,12 @@ class DashboardController extends Controller
             ->take(8)
             ->get();
 
-        $needsAttentionRequests = ServiceRequest::query()
-            ->where(function ($query) use ($userId) {
+        $needsAttentionQuery = ServiceRequest::query();
+        
+        if ($isSuperAdmin) {
+            $needsAttentionQuery->whereIn('status', ['pending', 'checking', 'ongoing']);
+        } else {
+            $needsAttentionQuery->where(function ($query) use ($userId) {
                 // Pending requests with no receiver (available for anyone to pick up)
                 $query->where(function ($q) {
                     $q->where('status', 'pending')
@@ -198,7 +231,10 @@ class DashboardController extends Controller
                     $q->whereIn('status', ['checking', 'ongoing'])
                       ->where('received_by_user_id', $userId);
                 });
-            })
+            });
+        }
+
+        $needsAttentionRequests = $needsAttentionQuery
             ->orderByRaw('COALESCE(checking_at, pending_at, created_at) asc')
             ->take(5)
             ->get();
@@ -237,6 +273,69 @@ class DashboardController extends Controller
             ->sortDesc()
             ->take(5);
 
+        // Application System Monthly Trends (full year, all systems)
+        $applicationSystemTrends = collect();
+        
+        // Get ALL active application systems from the master list
+        $allSystems = \App\Models\ApplicationSystem::where('is_active', true)
+            ->orderBy('name')
+            ->pluck('name')
+            ->map(fn ($name) => trim((string) $name))
+            ->filter()
+            ->push('Others')
+            ->unique();
+
+        // Generate monthly data for each system in selected year
+        foreach ($allSystems as $systemName) {
+            $monthlyData = [];
+            
+            for ($month = 1; $month <= 12; $month++) {
+                $monthStart = \Carbon\Carbon::create($trendsYear, $month, 1)->startOfMonth();
+                $monthEnd = \Carbon\Carbon::create($trendsYear, $month, 1)->endOfMonth();
+                $monthKey = $monthStart->format('M');
+                
+                // Count ALL requests for this system (GLOBAL - not scoped)
+                $count = ServiceRequest::query()
+                    ->where('application_system_name', $systemName)
+                    ->whereBetween('created_at', [$monthStart, $monthEnd])
+                    ->count();
+                
+                $monthlyData[$monthKey] = $count;
+            }
+            
+            // Include ALL systems (even those with 0 requests)
+            $applicationSystemTrends[$systemName] = $monthlyData;
+        }
+
+        // Sort by total requests (descending) - systems with 0 requests will be at the bottom
+        $applicationSystemTrends = $applicationSystemTrends->sortByDesc(function ($monthlyData) {
+            return array_sum($monthlyData);
+        });
+
+        // Generate month labels for display (Jan-Dec)
+        $monthLabels = [];
+        for ($month = 1; $month <= 12; $month++) {
+            $monthLabels[] = \Carbon\Carbon::create($trendsYear, $month, 1)->format('M');
+        }
+
+        // Get available years for dropdown
+        $requestYears = $this->scopeForDashboard(ServiceRequest::query())
+            ->selectRaw('DISTINCT YEAR(created_at) as year')
+            ->whereNotNull('created_at')
+            ->orderByDesc('year')
+            ->pluck('year')
+            ->filter();
+        
+        // Generate year range from earliest request to next year
+        $currentYear = now()->year;
+        $earliestYear = $requestYears->min() ?? $currentYear;
+        $latestYear = max($requestYears->max() ?? $currentYear, $currentYear);
+        
+        // Include next year for planning purposes
+        $availableYears = collect(range($earliestYear, $latestYear + 1))
+            ->sortDesc()
+            ->values();
+
         return [
             'totalRequests' => $totalRequests,
             'todayRequests' => $todayRequests,
@@ -257,6 +356,10 @@ class DashboardController extends Controller
             'needsAttentionRequests' => $needsAttentionRequests,
             'officeBreakdown' => $officeBreakdown,
             'regionBreakdown' => $regionBreakdown,
+            'applicationSystemTrends' => $applicationSystemTrends,
+            'monthLabels' => $monthLabels,
+            'trendsYear' => $trendsYear,
+            'availableYears' => $availableYears,
             'receiverStats' => $receiverStats,
             'receiverSummary' => $receiverSummary,
             'range' => $range,
@@ -271,7 +374,7 @@ class DashboardController extends Controller
             return $query->whereRaw('1 = 0');
         }
 
-        if (strtoupper((string) $user->department) === 'ADMIN') {
+        if (strtoupper((string) $user->department) === 'ADMIN' || strtolower(trim((string) $user->role)) === 'super admin') {
             return $query;
         }
 

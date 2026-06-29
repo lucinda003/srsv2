@@ -23,7 +23,7 @@ class SecurityHeaders
             "frame-ancestors 'self';",
             "object-src 'none';",
             "img-src 'self' data: blob:;",
-            "script-src 'self' 'unsafe-inline' 'unsafe-eval';",
+            "script-src 'self' 'unsafe-inline' 'unsafe-eval';",  // unsafe-eval required for Alpine.js
             "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com;",
             "style-src-elem 'self' 'unsafe-inline' https://fonts.googleapis.com;",
             "font-src 'self' data: https://fonts.gstatic.com;",
@@ -33,6 +33,15 @@ class SecurityHeaders
         $response->headers->set('Content-Security-Policy', $csp);
         $response->headers->set('Referrer-Policy', 'strict-origin-when-cross-origin');
         $response->headers->set('X-Frame-Options', 'SAMEORIGIN');
+        
+        // Remove X-Powered-By header to prevent information disclosure
+        // Multiple methods to ensure removal across different server configurations
+        $response->headers->remove('X-Powered-By');
+        
+        // Try to remove at PHP level (if headers not sent yet)
+        if (!headers_sent()) {
+            @header_remove('X-Powered-By');
+        }
 
         if (! $response->headers->has('X-Content-Type-Options')) {
             $response->headers->set('X-Content-Type-Options', 'nosniff');
